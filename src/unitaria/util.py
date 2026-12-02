@@ -1,5 +1,6 @@
 from types import GenericAlias
 from abc import ABCMeta
+from collections.abc import Callable
 
 import numpy as np
 
@@ -155,3 +156,61 @@ def sample_bound(precision: float, failure_probability: float) -> int:
     # value, and consider the cases p > precision**2 and p <= precision**2
     # separately.
     return int(np.ceil(8 / 3 * np.log(2 / failure_probability) / precision**2))
+
+
+def rejection_sample(
+    rng: np.random.Generator,
+    n_samples: int,
+    inverse_cdf: Callable[[np.ndarray], np.ndarray],
+    acceptance_probability: Callable[[np.ndarray], np.ndarray],
+) -> np.ndarray:
+    """
+    Perform rejection sampling of a distribution.
+
+    Let ``x`` be a random variable according to the cummulative distribution function (CDF)
+    specified by its inverse in ``inverse_cdf``. Then the probability of
+    the output taking a value ``y`` will be ``Pr(x = y) * acceptance_probability(y)``.
+
+    When the number of possible output values is very large, this is much faster
+    than using, e.g. rng.choice(...).
+
+    :param rng: The random generator to use
+    :param n_samples: How many (independent) samples should be drawn from the distribution
+    :param inverse_cdf: Given an array of uniform random variables in [0, 1], should return an array random variables ``x`` as described above.
+    :param acceptance_probablity: Given an array of random variables ``y``, should compute an array of acceptance probabilities as described above.
+
+    :return: Array of size ``n_samples`` containing the random variables
+
+    :raises ValueError: If the acceptance probability of an encountered value ``y`` is larger than 1.
+    """
+    round_off_tolerance = 1e-9
+
+    if n_samples == 0:
+        return inverse_cdf(rng.random(0))
+
+    accepted_batches = []
+    n_accepted = 0
+    n_candidates_drawn = 0
+    while n_accepted < n_samples:
+        # Estimate how many candidates are needed from the acceptance rate so
+        # far (assume everything is accepted at first), with a small safety
+        # margin so one more round is rarely needed.
+        acceptance_rate = n_accepted / n_candidates_drawn if n_accepted > 0 else 1.0
+        n_candidates = int((n_samples - n_accepted) / acceptance_rate * 1.05) + 16
+
+        candidates = inverse_cdf(rng.random(n_candidates))
+        probabilities = acceptance_probability(candidates)
+        if np.any(probabilities > 1.0 + round_off_tolerance):
+            worst = candidates[np.argmax(probabilities)]
+            raise ValueError(
+                "acceptance probability exceeds 1 (up to "
+                f"{probabilities.max():.6g}, at candidate {worst!r}): the "
+                "envelope does not bound the target there"
+            )
+        is_accepted = rng.random(n_candidates) < probabilities
+        batch = candidates[is_accepted][: n_samples - n_accepted]  # trim any surplus
+        accepted_batches.append(batch)
+        n_accepted += batch.size
+        n_candidates_drawn += n_candidates
+
+    return np.concatenate(accepted_batches)
