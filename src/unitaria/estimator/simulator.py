@@ -5,7 +5,7 @@ from scipy.stats import binom
 
 from unitaria.estimator.estimator import Estimator
 from unitaria.nodes.node import Node
-from unitaria.util import sample_bound
+from unitaria.util import sample_bound, rejection_sample
 from unitaria.t_count import get_t_count
 from unitaria.circuit import Circuit
 
@@ -112,15 +112,8 @@ class Simulator(Estimator):
 
             # Compute number of tries using Chernoff bound
             tries = compute_retries(failure_probability)
-
             theta = np.arcsin(np.sqrt(information_efficiency))
-
-            # Distances
-            d = theta / np.pi - np.arange(steps) / steps
-            probs = (np.sinc(steps * d) / np.sinc(d)) ** 2
-            probs /= probs.sum()
-
-            measured = self.rng.choice(steps, p=probs, size=tries)
+            measured = sample_phase_estimation(self.rng, theta, steps, tries)
 
             samples = tries * steps
             result = float(np.sin(np.pi * np.median(measured) / steps) ** 2)
@@ -176,7 +169,6 @@ class Simulator(Estimator):
                 samples = sample_bound(normalized_precision, failure_probability)
             elif self.scheme == "phase-estimation":
                 # Following https://arxiv.org/abs/quant-ph/0005055
-                p0 = 8.0 / np.pi**2
 
                 # Find steps such that pi/steps + pi^2/steps^2 <= normalized_precision
                 steps = int(
@@ -186,12 +178,7 @@ class Simulator(Estimator):
                 )
 
                 # Compute number of tries using Chernoff bound
-                gap = 2 * p0 - 1
-                tries = (
-                    1
-                    if failure_probability >= 1.0 - p0
-                    else max(1, int(np.ceil(2 * np.log(1.0 / failure_probability) / gap**2)))
-                )
+                tries = compute_retries(failure_probability)
 
                 samples = tries * steps
 
@@ -223,3 +210,97 @@ def compute_retries(target_failure=0.01, p_single_success=8 / (np.pi**2)):
             return K
 
         K += 2  # Keep K odd to prevent ties in median calculation
+
+
+def sample_phase_estimation(rng: np.random.Generator, theta: float, steps: int, tries: int):
+    """
+    Draw `tries` samples from the phase-estimation outcome distribution.
+
+    :param rng: The random generator to use
+    :param theta: Exact phase
+    :param steps: Number of grid points N (outcomes are 0 .. steps-1).
+    :param tries: Number of independent measurements to simulate.
+
+    :return: Array of random variables, distributed as measurements of phase estimation
+    """
+    # Continuous peak position in units of bins, reduced to [0, steps).
+    peak_position = (steps * theta / np.pi) % steps
+
+    def weight(offset):
+        # Unnormalised probability of a bin at the given offset from the peak.
+        return 1.0 / np.sin(np.pi * offset / steps) ** 2
+
+    # Special case: theta sits exactly on a grid point.
+    peak_bin = int(np.rint(peak_position))  # grid point nearest to the peak
+    if abs(peak_position - peak_bin) < 1e-12:
+        return np.full(tries, peak_bin % steps)
+
+    # For a window of 1024 bins around the peak, we simply sample using rng.choice()
+    # If the sample lies further, we use rejection sampling
+    window_half_width = 1024  # maximum size of the window where we simply sample using rng.choice()
+    window_size = min(steps, 2 * window_half_width)
+    window_start = peak_bin - window_size // 2 + 1
+    window_bins = np.arange(window_start, window_start + window_size)
+    window_weights = weight(window_bins - peak_position)
+    window_weight_total = window_weights.sum()
+
+    # Compute how many samples should land in the tail
+    total_weight = steps * steps / np.sin(np.pi * peak_position) ** 2
+    tail_prob = 0.0  # no tail if the window covers every bin
+    if window_size < steps:
+        tail_prob = max(0.0, 1.0 - window_weight_total / total_weight)  # clamp round-off
+    n_tail_samples = rng.binomial(tries, tail_prob)
+    n_window_samples = tries - n_tail_samples
+
+    # Sample from the window
+    window_samples = rng.choice(window_bins, p=window_weights / window_weight_total, size=n_window_samples)
+    if n_tail_samples == 0:
+        return window_samples % steps  # wrap unwrapped bin indices into [0, steps)
+
+    # Sample from tail using rejetion sampling
+    tail_start = (window_start + window_size) - peak_position - 0.5
+    tail_end = (window_start + steps) - peak_position - 0.5
+
+    # The proposal density is proportional to 1/sin^2(pi*offset/steps) on
+    # [tail_start, tail_end].  Its CDF is proportional to
+    # cot(pi*tail_start/steps) - cot(pi*offset/steps), so we draw
+    # cot(pi*offset/steps) uniformly between cot_start and cot_end and invert.
+    cot_start = 1.0 / np.tan(np.pi * tail_start / steps)
+    cot_end = 1.0 / np.tan(np.pi * (tail_end - steps) / steps)
+
+    def weight_integral_over_bin(bin_offset):
+        # Integral of the weight over the unit-width bin centred at bin_offset:
+        #   (steps/pi) * (cot(A) - cot(B)),  A, B = pi * (bin_offset -+ 1/2) / steps,
+        # written as (steps/pi) * sin(B - A) / (sin A sin B) with B - A = pi/steps,
+        # a numerically stable form of the cotangent difference.
+        sin_lo = np.sin(np.pi * (bin_offset - 0.5) / steps)
+        sin_hi = np.sin(np.pi * (bin_offset + 0.5) / steps)
+        return (steps / np.pi) * np.sin(np.pi / steps) / (sin_lo * sin_hi)
+
+    def tail_inverse_cdf(quantiles):
+        # Inverse CDF of the proposal: cot(pi*offset/steps) is uniform in
+        # [cot_end, cot_start], so a quantile q maps to
+        # cot = cot_start - q * (cot_start - cot_end); arccot is computed via
+        # arctan2.
+        cot_offset = cot_start - quantiles * (cot_start - cot_end)
+        offset = (steps / np.pi) * np.arctan2(1.0, cot_offset)
+        return np.floor(peak_position + offset + 0.5).astype(np.int64)
+
+    def tail_acceptance_probability(candidate_bins):
+        bin_offset = candidate_bins - peak_position
+        # The weights are periodic in the offset with period `steps`. Bins just
+        # before the window wraps around have offsets close to `steps`, where
+        # sin(pi * offset / steps) is evaluated near pi and loses precision, so
+        # shift those to the equivalent negative offset close to 0.
+        bin_offset = np.where(bin_offset > steps / 2, bin_offset - steps, bin_offset)
+        return weight(bin_offset) / weight_integral_over_bin(bin_offset)
+
+    tail_samples = rejection_sample(rng, n_tail_samples, tail_inverse_cdf, tail_acceptance_probability)
+
+    # Wrap unwrapped bin indices back into [0, steps).
+    samples = np.concatenate([window_samples, tail_samples]) % steps
+
+    # Window and tail samples were concatenated in two blocks; shuffle so the
+    # output order is exchangeable like ordinary i.i.d. samples.
+    rng.shuffle(samples)
+    return samples
