@@ -54,3 +54,17 @@ def test_qsvt_with_polynomial():
     A = 1.23 * ut.Increment(bits=2)
     B = ut.QSVT(A, np.polynomial.Chebyshev([1, 0, 1], domain=[-1.23, 1.23]))
     ut.verify(B)
+
+
+def test_qsvt_even_degree_adjoint():
+    # For even degree, P(A) = V P(Σ) V^† acts on the input space of A, so its
+    # adjoint must not exchange the roles of A and A^†
+    rng = np.random.default_rng(7)
+    for shape in [(4, 4), (2, 3), (3, 2)]:
+        M = rng.normal(size=shape)
+        A = ut.ConstantMatrix(M)
+        gamma = A.normalization
+        for coef in ([0.2, 0, 0.7], [0, 0.6, 0, -0.3]):
+            B = ut.QSVT(A, np.polynomial.Chebyshev(coef, domain=[-gamma, gamma]))
+            np.testing.assert_allclose(B.adjoint().toarray(), B.toarray().conj().T, atol=1e-12)
+            ut.verify(B)
