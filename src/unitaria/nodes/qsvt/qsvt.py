@@ -140,6 +140,33 @@ def compute_angles(poly):
     return result
 
 
+def evaluate_angles(angles: np.ndarray, xs: np.ndarray) -> np.ndarray:
+    """
+    Evaluates the polynomial implemented by `QSVT` with the given angles in R
+    convention at the points ``xs`` in [-1, 1].
+
+    This mirrors `QSVT._circuit` restricted to the two-dimensional invariant
+    subspace of a single singular value ``x``. Here, the block encoding acts as
+    the reflection ``[[x, s], [s, -x]]`` with ``s = sqrt(1 - x^2)`` and the
+    projector-controlled ``Rz`` gates act as ``diag(e^{i phi}, e^{-i phi})``.
+    The Hadamard gates on the rotation qubit average this product with its
+    complex conjugate, so the result is its real part. No symmetry of the
+    angles is assumed.
+    """
+    xs = np.asarray(xs, dtype=np.float64)
+    s = np.sqrt(1 - xs**2)
+    reflection = np.moveaxis(np.array([[xs, s], [s, -xs]]), -1, 0)
+    product = np.broadcast_to(np.eye(2, dtype=np.complex128), reflection.shape).copy()
+    for i, angle in enumerate(angles[1:]):
+        if i == len(angles) - 2:
+            # The first and last rotation are combined in the circuit
+            angle = angle + angles[0]
+        product = reflection @ product
+        product[:, 0, :] *= np.exp(1j * angle)
+        product[:, 1, :] *= np.exp(-1j * angle)
+    return np.real(product[:, 0, 0])
+
+
 def poly_conj(p: np.polynomial.Chebyshev) -> np.polynomial.Chebyshev:
     return np.polynomial.Chebyshev(np.conj(p.coef))
 
@@ -176,24 +203,14 @@ class QSVTCoefficients:
         self.format = format
 
         if format == "angles":
-            # TODO: Symmetricise angles
             self.angles = self.data
 
-            angles_Wx = self.angles + np.pi / 2
-            angles_Wx[0] -= len(self.angles) * np.pi / 4
-            angles_Wx[-1] -= len(self.angles) * np.pi / 4
+            # Interpolate at Chebyshev nodes; the polynomial has degree
+            # len(angles) - 1, so this is exact.
+            xs = np.cos(np.pi * (np.arange(len(self.angles)) + 0.5) / len(self.angles))
+            value = evaluate_angles(self.angles, xs)
 
-            parity = 1 - len(angles_Wx) % 2
-            reduced_phases = angles_Wx[(-len(angles_Wx) + 1) // 2 :].copy()
-            if parity == 0:
-                reduced_phases[0] /= 2
-
-            reduced_phases[-1] += np.pi / 4
-
-            xs = np.cos(np.pi * (np.arange(len(angles_Wx)) + 0.5) / len(angles_Wx))
-            value, _derivative = DF(reduced_phases, parity, xs)
-
-            self.polynomial = np.polynomial.Chebyshev.fit(xs, value, len(angles_Wx) - 1, domain=[-1, 1])
+            self.polynomial = np.polynomial.Chebyshev.fit(xs, value, len(self.angles) - 1, domain=[-1, 1])
 
             self.output_normalization = 1
         elif format == "chebyshev":
