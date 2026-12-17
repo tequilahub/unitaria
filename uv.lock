@@ -1951,7 +1951,7 @@ wheels = [
 [[package]]
 name = "tequila-basic"
 version = "1.9.12"
-source = { git = "https://github.com/tequilahub/tequila?rev=c28c41b0a8db1d949c018b727bfd633523411928#c28c41b0a8db1d949c018b727bfd633523411928" }
+source = { git = "https://github.com/MDeiml/tequila?rev=b4a9f44ff7b6243eb87556ab068f7c8a0b2e575c#b4a9f44ff7b6243eb87556ab068f7c8a0b2e575c" }
 dependencies = [
     { name = "autograd" },
     { name = "excitationsolve" },
@@ -2057,7 +2057,7 @@ requires-dist = [
     { name = "qulacs", specifier = "==0.6.*" },
     { name = "rich", specifier = "==14.0.*" },
     { name = "scipy", specifier = "==1.17.*" },
-    { name = "tequila-basic", git = "https://github.com/tequilahub/tequila?rev=c28c41b0a8db1d949c018b727bfd633523411928" },
+    { name = "tequila-basic", git = "https://github.com/MDeiml/tequila?rev=b4a9f44ff7b6243eb87556ab068f7c8a0b2e575c" },
 ]
 provides-extras = ["qpic"]
 

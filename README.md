@@ -17,7 +17,7 @@ Mul
 array([3., 4.])
 >>> result.normalization
 np.float64(5.0)
->>> result.circuit()
+>>> result.circuit().flatten_subcircuits()
 Circuit(_tq_circuit=circuit: 
 GlobalPhase(target=(), control=(), parameter=0.0)
 Ry(target=(0,), parameter=1.854590436003224)

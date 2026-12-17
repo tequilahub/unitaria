@@ -12,6 +12,7 @@ import numpy as np
 from dataclasses import dataclass
 
 from tequila import BitNumbering
+from tequila.circuit.circuit import SubcircuitGate
 
 from unitaria.util import is_ipython
 
@@ -64,7 +65,7 @@ class Circuit:
         elif isinstance(input, (int, np.integer)):
             input = tq.QubitWaveFunction.from_basis_state(max(1, self.n_qubits), input, BitNumbering.LSB)
 
-        padded = self._padded()
+        padded = self.flatten_subcircuits(smart=True)._padded()
 
         result = tq.simulate(padded, initial_state=input, **kwargs)
         return result.to_array(BitNumbering.LSB, copy=False)
@@ -113,10 +114,20 @@ class Circuit:
         """
         return Circuit(self._tq_circuit.as_subcircuit_gate())
 
+    def flatten_subcircuits(self, smart: bool = False) -> Circuit:
+        whitelist = set()
+        if smart:
+            whitelist = set([k for k, v in count_subcircuit(self._tq_circuit).items() if v > 1])
+        flattened = Circuit(flatten_subcircuits(self._tq_circuit, whitelist, {}))
+        flattened.n_qubits = self.n_qubits
+        return flattened
+
     def add_controls(self, controls):
         return Circuit(self._tq_circuit.add_controls(control=controls))
 
     def map_qubits(self, map):
+        if len(map) == 0:
+            return self
         return Circuit(self._tq_circuit.map_qubits(map))
 
     def depth(self) -> int:
@@ -149,7 +160,7 @@ class Circuit:
         """
         if tq.circuit.qpic.system_has_qpic:
             _handle, file = tempfile.mkstemp(suffix=".pdf")
-            circuit, _global_phase = self._remove_global_phase()
+            circuit, _global_phase = self.flatten_subcircuits()._remove_global_phase()
             tq.circuit.qpic.export_to(circuit._padded(), file, style="standard")
             if is_ipython():
                 import IPython
@@ -169,3 +180,69 @@ class Circuit:
                 return f"Circuit stored at file://{file}"
         else:
             return self._tq_circuit.__str__()
+
+
+def count_subcircuit(circuit: tq.QCircuit) -> dict[int, int]:
+    """
+    Counts how many parents each subcircuit has in the directed acyclic graph
+    of subcircuits
+    """
+    counts = {}
+    visited = set()
+    stack = [circuit]
+    while len(stack) > 0:
+        current = stack.pop()
+        if id(current) in visited:
+            continue
+        visited.add(id(current))
+        for gate in current.gates:
+            if isinstance(gate, SubcircuitGate):
+                counts[id(gate.base_circuit)] = counts.get(id(gate.base_circuit), 0) + 1
+                stack.append(gate.base_circuit)
+    return counts
+
+
+def flatten_subcircuits(
+    circuit: tq.QCircuit,
+    whitelist: set[int],
+    cache: dict[int, tq.QCircuit],
+    acc: tq.QCircuit | None = None,
+    target: list[int] | None = None,
+    control: list[int] = [],
+    inverted: bool = False,
+) -> tq.QCircuit:
+    iter = reversed(circuit.gates) if inverted else circuit.gates
+    if acc is None:
+        acc = tq.QCircuit()
+    for gate in iter:
+        if isinstance(gate, SubcircuitGate):
+            if id(gate.base_circuit) not in whitelist:
+                flatten_subcircuits(
+                    gate.base_circuit,
+                    whitelist,
+                    cache,
+                    acc,
+                    [target[i] for i in gate.target] if target is not None else list(gate.target),
+                    control + ([target[i] for i in gate.control] if target is not None else list(gate.control)),
+                    inverted ^ gate.inverted,
+                )
+                continue
+            if id(gate.base_circuit) not in cache:
+                cache[id(gate.base_circuit)] = flatten_subcircuits(gate.base_circuit, whitelist, cache)
+                assert cache[id(gate.base_circuit)].n_qubits <= gate.base_circuit.n_qubits
+                cache[id(gate.base_circuit)].n_qubits = gate.base_circuit.n_qubits
+            gate = SubcircuitGate(cache[id(gate.base_circuit)], gate.inverted, gate.target, gate.control)
+        if inverted:
+            gate = gate.dagger()
+        if target is not None:
+            gate = gate.map_qubits(dict(enumerate(target)))
+        if len(control) > 0:
+            if isinstance(gate, SubcircuitGate):
+                gate = SubcircuitGate(gate.base_circuit, gate.inverted, gate.target, gate.control + control)
+            else:
+                gate = copy.deepcopy(gate)
+                gate._control = tuple(list(gate._control) + control)
+                gate.finalize()
+        acc += gate
+
+    return acc

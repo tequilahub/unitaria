@@ -248,11 +248,19 @@ def get_t_count(circuit: Circuit, precision: float) -> int:
     compiler = tq.CircuitCompiler.all_flags_true()
     compiler.pauli_rotations = False
     compiler.toffoli = False
-    compiled = compiler.compile_circuit(circuit._tq_circuit)
+    compiled = compiler.compile_circuit(circuit.flatten_subcircuits(smart=True)._tq_circuit, flatten_subcircuits=False)
 
+    return _get_t_count_internal(compiled, precision, {})
+
+
+def _get_t_count_internal(circuit: Circuit, precision: float, cache: dict[int, int]) -> int:
     t_count = 0
-
-    for gate in compiled.gates:
+    for gate in circuit.gates:
+        if isinstance(gate, tq.circuit.circuit.SubcircuitGate):
+            if id(gate.base_circuit) not in cache:
+                cache[id(gate.base_circuit)] = _get_t_count_internal(gate.base_circuit, precision, cache)
+            t_count += cache[id(gate.base_circuit)]
+            continue
         name = gate.name.lower()
         if name == "x" and len(gate.control) == 2:
             t_count += 7

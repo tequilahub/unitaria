@@ -64,7 +64,7 @@ class BackendEstimator(Estimator):
         print(circuit)
 
         # tq.simulate may also run circuits on a hardware backend
-        result = tq.simulate(circuit._tq_circuit, samples=samples, **self.backend_kwargs)
+        result = tq.simulate(circuit.flatten_subcircuits(smart=True)._tq_circuit, samples=samples, **self.backend_kwargs)
         measurement = 0
         successful_samples = 0
         max_result = 2**node.subspace_out.total_qubits - 1
