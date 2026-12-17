@@ -152,19 +152,22 @@ def evaluate_angles(angles: np.ndarray, xs: np.ndarray) -> np.ndarray:
     The Hadamard gates on the rotation qubit average this product with its
     complex conjugate, so the result is its real part. No symmetry of the
     angles is assumed.
+
+    Only the top-left entry of the product is needed, so only the first
+    column ``(top, bottom)`` of the product is tracked.
     """
     xs = np.asarray(xs, dtype=np.float64)
     s = np.sqrt(1 - xs**2)
-    reflection = np.moveaxis(np.array([[xs, s], [s, -xs]]), -1, 0)
-    product = np.broadcast_to(np.eye(2, dtype=np.complex128), reflection.shape).copy()
+    top = np.ones_like(xs, dtype=np.complex128)
+    bottom = np.zeros_like(xs, dtype=np.complex128)
     for i, angle in enumerate(angles[1:]):
         if i == len(angles) - 2:
             # The first and last rotation are combined in the circuit
             angle = angle + angles[0]
-        product = reflection @ product
-        product[:, 0, :] *= np.exp(1j * angle)
-        product[:, 1, :] *= np.exp(-1j * angle)
-    return np.real(product[:, 0, 0])
+        top, bottom = xs * top + s * bottom, s * top - xs * bottom
+        top *= np.exp(1j * angle)
+        bottom *= np.exp(-1j * angle)
+    return np.real(top)
 
 
 def poly_conj(p: np.polynomial.Chebyshev) -> np.polynomial.Chebyshev:
