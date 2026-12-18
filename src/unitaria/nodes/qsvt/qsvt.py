@@ -333,6 +333,13 @@ class QSVT(Node):
         return self._compute_internal(input, self.A.compute, self.A.compute_adjoint)
 
     def compute_adjoint(self, input: np.ndarray) -> np.ndarray:
+        # The coefficients are real, so P(A)^† is P applied to the singular
+        # values with the singular vectors swapped. For odd degree,
+        # P(A) = W P(Σ) V^† maps the output space of A to the input space, so
+        # the roles of A and A^† are exchanged. For even degree,
+        # P(A) = V P(Σ) V^† is self-adjoint and the order stays the same.
+        if self.coefficients.degree() % 2 == 0:
+            return self._compute_internal(input, self.A.compute, self.A.compute_adjoint)
         return self._compute_internal(input, self.A.compute_adjoint, self.A.compute)
 
     def _circuit(
