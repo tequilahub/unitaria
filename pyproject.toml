@@ -73,4 +73,4 @@ line-length = 120
 target-version = "py312"
 
 [tool.uv.sources]
-tequila-basic = { git = "https://github.com/MDeiml/tequila", rev = "b4a9f44ff7b6243eb87556ab068f7c8a0b2e575c" }
+tequila-basic = { git = "https://github.com/MDeiml/tequila", rev = "737382999175273bf5b9e4fa30fb1bf34b22db61" }

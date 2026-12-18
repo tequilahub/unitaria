@@ -219,7 +219,7 @@ def flatten_subcircuits(
             gate = gate.map_qubits(dict(enumerate(target)))
         if len(control) > 0:
             if isinstance(gate, SubcircuitGate):
-                gate = SubcircuitGate(gate.base_circuit, gate.inverted, gate.target, gate.control + control)
+                gate = SubcircuitGate(gate.base_circuit, gate.inverted, gate.target, list(gate.control) + control)
             else:
                 gate = copy.deepcopy(gate)
                 gate._control = tuple(list(gate._control) + control)

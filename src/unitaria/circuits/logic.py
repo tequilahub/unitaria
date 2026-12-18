@@ -1,4 +1,5 @@
 from typing import Sequence
+import copy
 
 import tequila as tq
 
@@ -103,7 +104,7 @@ def multi_controlled_not_v_chain_borrowed(
     U += tq.gates.Toffoli(first=controls[-1], second=ancillae[len(controls) - 3], target=target)
     U += staircase.dagger()
     U += tq.gates.Toffoli(first=controls[0], second=controls[1], target=ancillae[0])
-    U += staircase
+    U += copy.deepcopy(staircase)
     U += tq.gates.Toffoli(first=controls[-1], second=ancillae[len(controls) - 3], target=target)
 
     if uncompute:

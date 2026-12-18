@@ -248,7 +248,7 @@ def get_t_count(circuit: Circuit, precision: float) -> int:
     compiler = tq.CircuitCompiler.all_flags_true()
     compiler.pauli_rotations = False
     compiler.toffoli = False
-    compiled = compiler.compile_circuit(circuit.flattened, flatten_subcircuits=False)
+    compiled = compiler.compile_circuit(circuit._tq_circuit, flatten_subcircuits=False)
 
     return _get_t_count_internal(compiled, precision, {})
 
