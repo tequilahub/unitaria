@@ -277,9 +277,9 @@ class Node(ABC):
         )
         control_bit = self.target_qubit_count() + clean_ancilla_count + borrowed_ancilla_count
         if control:
-            return self._controlled_circuit(control_bit, target, clean_ancillae, borrowed_ancillae)
+            return self._controlled_circuit(control_bit, target, clean_ancillae, borrowed_ancillae).as_cached_circuit()
         else:
-            return self._circuit(target, clean_ancillae, borrowed_ancillae)
+            return self._circuit(target, clean_ancillae, borrowed_ancillae).as_cached_circuit()
 
     @abstractmethod
     def _circuit(

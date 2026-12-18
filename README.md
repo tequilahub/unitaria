@@ -17,11 +17,10 @@ Mul
 array([3., 4.])
 >>> result.normalization
 np.float64(5.0)
->>> result.circuit()
-Circuit(_tq_circuit=circuit: 
+>>> result.circuit().flattened
+circuit:
 GlobalPhase(target=(), control=(), parameter=0.0)
-Ry(target=(0,), parameter=1.854590436003224)
-, n_qubits=1)
+Ry(target=(0,), parameter=1.8545904360032246)
 
 ```
 
