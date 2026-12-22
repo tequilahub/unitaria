@@ -15,13 +15,14 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
       - name: Set up Miniconda
-        uses: conda-incubator/setup-miniconda@v2
+        uses: conda-incubator/setup-miniconda@v4
         with:
+          miniconda-version: "latest"
           environment-file: unitaria-tutorials/environment.yml
           auto-update-conda: true
           activate-environment: UnitariaTutorials
@@ -73,7 +74,7 @@ jobs:
           mkdir -p _site/docs
           cp -r docs/_build/html/* _site/docs/
           echo '<!DOCTYPE html><meta http-equiv="refresh" content="0; url=git/index.html"><script>window.location.replace("git/index.html")</script><title>Redirecting...</title><a href="git/index.html">Click here if you are not redirected.</a>' > _site/docs/index.html
-          
+
       - name: List workspace and _site contents
         run: |
           echo "Workspace root:" && ls -l
