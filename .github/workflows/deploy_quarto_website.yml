@@ -2,17 +2,17 @@ name: Quarto Deploy
 
 on:
   push:
-    branches:
-      - main
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
     permissions:
-      pages: write
-      id-token: write
       contents: read
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -44,6 +44,8 @@ jobs:
           enable-cache: true
 
       - name: Build Sphinx documentation
+        env:
+          UV_PYTHON: "3.12"
         run: |
           uv sync --group docs
           # Build current git version
@@ -85,6 +87,18 @@ jobs:
         with:
           path: _site
 
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
