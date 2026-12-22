@@ -1,4 +1,5 @@
 from typing import Sequence
+import copy
 
 import tequila as tq
 
@@ -97,7 +98,7 @@ def increment_circuit_single_ancilla(target: Sequence[int], ancilla: int, second
     else:
         upper_inc += increment_circuit_n_ancillae(target=[ancilla] + list(target[split:]), ancillae=target[:split])
 
-    U += upper_inc
+    U += copy.deepcopy(upper_inc)
     U += tq.gates.X(target=ancilla)
 
     for i in range(split, n):

@@ -12,8 +12,9 @@ import numpy as np
 from dataclasses import dataclass
 
 from tequila import BitNumbering
+from tequila.circuit.circuit import SubcircuitGate
 
-from unitaria.util import is_ipython
+from unitaria.util import is_ipython, cached_property
 
 
 @dataclass
@@ -64,17 +65,11 @@ class Circuit:
         elif isinstance(input, (int, np.integer)):
             input = tq.QubitWaveFunction.from_basis_state(max(1, self.n_qubits), input, BitNumbering.LSB)
 
-        padded = self._padded()
+        padded = self.flattened
 
         result = tq.simulate(padded, initial_state=input, **kwargs)
         return result.to_array(BitNumbering.LSB, copy=False)
 
-    # TODO: This function is necessary because tequila has problems with unused qubits
-    def _padded(self) -> tq.QCircuit:
-        copy = tq.QCircuit(gates=self._tq_circuit.gates.copy())
-        for bit in range(max(1, self.n_qubits)):
-            if bit not in self._tq_circuit.qubits:
-                copy += tq.gates.I(bit)
         return copy
 
     def __add__(self, other):
@@ -106,31 +101,31 @@ class Circuit:
         adj.n_qubits = self.n_qubits
         return adj
 
+    def as_cached_circuit(self) -> Circuit:
+        """
+        Converts the internal Tequila circuit into a subcircuit gate, which
+        allows Tequila to reuse compilation results and speed up compilation.
+        """
+        return Circuit(self._tq_circuit.as_subcircuit_gate())
+
+    @cached_property
+    def flattened(self) -> tq.Circuit:
+        whitelist = set([k for k, v in count_subcircuit(self._tq_circuit).items() if v > 1])
+        flattened = tq.QCircuit(flatten_subcircuits(self._tq_circuit, whitelist, {}))
+        # TODO: This is necessary because tequila has problems with unused qubits
+        _pad_circuit(flattened, self.n_qubits)
+        return flattened
+
     def add_controls(self, controls):
         return Circuit(self._tq_circuit.add_controls(control=controls))
 
     def map_qubits(self, map):
+        if len(map) == 0:
+            return self
         return Circuit(self._tq_circuit.map_qubits(map))
 
     def depth(self) -> int:
         return self._tq_circuit.depth
-
-    def _remove_global_phase(self) -> tuple[Circuit, float]:
-        tq_circuit = tq.QCircuit()
-        global_phase = 0
-        for gate in self._tq_circuit.gates:
-            if isinstance(gate, tq.circuit._gates_impl.GlobalPhaseGateImpl):
-                global_phase += gate.parameter
-            elif (
-                isinstance(gate, tq.circuit._gates_impl.RotationGateImpl | tq.circuit._gates_impl.PhaseGateImpl)
-                and gate.parameter == 0
-            ):
-                pass
-            else:
-                tq_circuit += gate
-        result = Circuit(tq_circuit)
-        result.n_qubits = self.n_qubits
-        return result, global_phase
 
     def draw(self) -> str:
         """
@@ -142,8 +137,12 @@ class Circuit:
         """
         if tq.circuit.qpic.system_has_qpic:
             _handle, file = tempfile.mkstemp(suffix=".pdf")
-            circuit, _global_phase = self._remove_global_phase()
-            tq.circuit.qpic.export_to(circuit._padded(), file, style="standard")
+            temp = self._tq_circuit
+            while len(temp.gates) == 1 and isinstance(temp.gates[0], SubcircuitGate):
+                temp = temp.gates[0].circuit
+            circuit, _global_phase = _remove_global_phase(temp)
+            _pad_circuit(circuit)
+            tq.circuit.qpic.export_to(circuit, file, style="standard")
             if is_ipython():
                 import IPython
                 import subprocess
@@ -162,3 +161,91 @@ class Circuit:
                 return f"Circuit stored at file://{file}"
         else:
             return self._tq_circuit.__str__()
+
+
+def count_subcircuit(circuit: tq.QCircuit) -> dict[int, int]:
+    """
+    Counts how many parents each subcircuit has in the directed acyclic graph
+    of subcircuits
+    """
+    counts = {}
+    visited = set()
+    stack = [circuit]
+    while len(stack) > 0:
+        current = stack.pop()
+        if id(current) in visited:
+            continue
+        visited.add(id(current))
+        for gate in current.gates:
+            if isinstance(gate, SubcircuitGate):
+                counts[id(gate.base_circuit)] = counts.get(id(gate.base_circuit), 0) + 1
+                stack.append(gate.base_circuit)
+    return counts
+
+
+def flatten_subcircuits(
+    circuit: tq.QCircuit,
+    whitelist: set[int],
+    cache: dict[int, tq.QCircuit],
+    acc: list | None = None,
+    target: list[int] | None = None,
+    control: list[int] = [],
+    inverted: bool = False,
+) -> list:
+    iter = reversed(circuit.gates) if inverted else circuit.gates
+    if acc is None:
+        acc = []
+    for gate in iter:
+        if isinstance(gate, SubcircuitGate):
+            if id(gate.base_circuit) not in whitelist:
+                flatten_subcircuits(
+                    gate.base_circuit,
+                    whitelist,
+                    cache,
+                    acc,
+                    [target[i] for i in gate.target] if target is not None else list(gate.target),
+                    control + ([target[i] for i in gate.control] if target is not None else list(gate.control)),
+                    inverted ^ gate.inverted,
+                )
+                continue
+            if id(gate.base_circuit) not in cache:
+                cache[id(gate.base_circuit)] = tq.QCircuit(flatten_subcircuits(gate.base_circuit, whitelist, cache))
+                assert cache[id(gate.base_circuit)].n_qubits <= gate.base_circuit.n_qubits
+                cache[id(gate.base_circuit)].n_qubits = gate.base_circuit.n_qubits
+            gate = SubcircuitGate(cache[id(gate.base_circuit)], gate.inverted, gate.target, gate.control)
+        if inverted:
+            gate = gate.dagger()
+        if target is not None:
+            gate = gate.map_qubits(dict(enumerate(target)))
+        if len(control) > 0:
+            if isinstance(gate, SubcircuitGate):
+                gate = SubcircuitGate(gate.base_circuit, gate.inverted, gate.target, list(gate.control) + control)
+            else:
+                gate = copy.deepcopy(gate)
+                gate._control = tuple(list(gate._control) + control)
+                gate.finalize()
+        acc.append(gate)
+
+    return acc
+
+
+def _pad_circuit(circuit, n_qubits):
+    for bit in range(max(1, n_qubits)):
+        if bit not in circuit.qubits:
+            circuit += tq.gates.I(bit)
+
+
+def _remove_global_phase(circuit) -> tuple[Circuit, float]:
+    tq_circuit = tq.QCircuit()
+    global_phase = 0
+    for gate in circuit.gates:
+        if isinstance(gate, tq.circuit._gates_impl.GlobalPhaseGateImpl):
+            global_phase += gate.parameter
+        elif (
+            isinstance(gate, tq.circuit._gates_impl.RotationGateImpl | tq.circuit._gates_impl.PhaseGateImpl)
+            and gate.parameter == 0
+        ):
+            pass
+        else:
+            tq_circuit += gate
+    return tq_circuit, global_phase
