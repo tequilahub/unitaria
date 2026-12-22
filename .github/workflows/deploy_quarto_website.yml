@@ -44,6 +44,8 @@ jobs:
           enable-cache: true
 
       - name: Build Sphinx documentation
+        env:
+          UV_PYTHON: "3.12"
         run: |
           uv sync --group docs
           # Build current git version
